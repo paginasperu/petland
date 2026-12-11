@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="description" content="Prototipo del catálogo Petland con pedidos por WhatsApp.">
+<title>Petland | Catálogo de prueba</title>
+<link rel="icon" href="./img/petland-logo.png"><link rel="stylesheet" href="./estilos.css">
+<script type="module" src="./catalogo.mjs"></script>
+</head>
+<body>
+<header class="header"><div class="wrap top"><a class="brand" href="./" aria-label="Petland, inicio"><img src="./img/petland-logo.png" width="150" height="128" alt="Petland"></a><nav aria-label="Navegación"><a href="#catalogo">Productos</a><a href="#tiendas">Tiendas</a></nav><button id="open-order" type="button">Mi lista <span id="count">0</span></button></div></header>
+<main class="wrap">
+<section class="intro"><p class="tag">Catálogo de prueba</p><h1>Productos para<br>perros y gatos.</h1><p>Elige sus favoritos y arma tu lista para consultar el pedido por WhatsApp.</p></section>
+<section id="catalogo" aria-labelledby="catalog-title">
+<h2 id="catalog-title">Productos</h2>
+<div class="filters">
+<label>Buscar<input id="search" type="search" placeholder="Nombre, marca o código…"></label>
+<label>Categoría<select id="category"><option value="">Todas</option></select></label>
+<label>Marca<select id="brand"><option value="">Todas</option></select></label>
+<label>Orden<select id="sort"><option value="">Del catálogo</option><option value="low">Menor precio</option><option value="high">Mayor precio</option></select></label>
+</div>
+<p id="status" role="status">Cargando catálogo…</p>
+<div id="products" class="grid"></div>
+<button type="button" class="more" id="more" hidden>Ver más productos</button>
+</section>
+<section class="stores" id="tiendas"><h2>Nuestras tiendas</h2><div><p><strong>Miraflores</strong><br>Luis Arias Schereiber 190</p><p><strong>Chacarilla</strong><br>Calle Monte Grande 193, Surco</p></div></section>
+</main>
+<footer class="wrap footer">Petland · Catálogo de prueba</footer>
+<dialog id="details" aria-labelledby="detail-title"><div class="dialog-top"><h2 id="detail-title">Producto</h2><form method="dialog"><button type="submit" class="quiet" aria-label="Cerrar ficha">×</button></form></div><div id="detail-body"></div></dialog>
+<dialog id="order" aria-labelledby="order-title"><div class="dialog-top"><h2 id="order-title">Mi lista</h2><form method="dialog"><button type="submit" class="quiet" aria-label="Cerrar lista">×</button></form></div>
+<div id="order-items"></div><p id="subtotal"></p>
+<label>Entrega<select id="delivery"><option value="">Por confirmar</option><option value="delivery">Delivery</option><option>Recojo en Miraflores</option><option>Recojo en Chacarilla</option></select></label>
+<label id="district-label" hidden>Distrito<input id="district" maxlength="80" placeholder="Ej. Miraflores"></label>
+<p class="hint">Petland confirma disponibilidad, costo de envío y total por WhatsApp. La lista no reserva productos.</p>
+<a id="send" class="primary" target="_blank" rel="noopener noreferrer" hidden>Continuar por WhatsApp</a>
+</dialog>
+<noscript><p class="wrap">Activa JavaScript para ver los productos y armar tu lista.</p></noscript>
+</body>
+</html>
