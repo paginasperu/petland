@@ -78,9 +78,23 @@ function price(product) {
   if (product.regular > product.cents && product.cents !== null) element.append(node('del',money(product.regular)));
   return element;
 }
+let feedbackTimer;
+function hideFeedback() {
+  clearTimeout(feedbackTimer);
+  $('order-feedback').hidden = true;
+}
 function add(product, qty=1) {
-  change(product.id, Number(basket[product.id] ?? 0) + qty);
-  if ($('status')) $('status').textContent = product.nombre + ' se añadió a tu lista.';
+  const previous = Number(basket[product.id] ?? 0);
+  const added = Math.min(qty, 99 - previous);
+  if (added > 0) change(product.id, previous + added);
+  const feedback = $('order-feedback');
+  feedback.querySelector('strong').textContent = added > 0 ? '✓ Añadido a tu lista' : 'Límite de 99 unidades';
+  feedback.hidden = false;
+  $('feedback-product').textContent = (added > 0 ? added + ' × ' : '') + product.nombre;
+  clearTimeout(feedbackTimer);
+  feedbackTimer = setTimeout(() => {
+    if (!feedback.contains(document.activeElement)) hideFeedback();
+  }, 6500);
 }
 function anchor(url,text,className) {
   const link=node('a',text,className);
@@ -217,9 +231,14 @@ function change(id, qty) {
   if (qty < 1) delete basket[id];
   else basket[id] = Math.min(qty, 99);
   try { localStorage.setItem('petlam-list',JSON.stringify(basket)); } catch { /* Keep in memory. */ }
+  const focus = document.activeElement?.dataset.orderControl;
   renderOrder();
+  if (focus) {
+    const replacement = [...$('order-items').querySelectorAll('[data-order-control]')].find(control=>control.dataset.orderControl===focus);
+    (replacement || $('order-items').querySelector('button, a') || $('order').querySelector('button')).focus();
+  }
 }
-function renderOrder() {
+function renderOrder(updateItems = true) {
   const entries = Object.entries(basket).filter(([id,qty]) =>
     products.has(id) && products.get(id).disponibilidad !== 'Agotado' && Number.isInteger(qty) && qty > 0 && qty <= 99);
   $('count').textContent = entries.reduce((sum,[,qty]) => sum+qty,0);
@@ -231,16 +250,28 @@ function renderOrder() {
     else total += p.cents*qty;
     lines.push(qty + ' × ' + p.nombre + ' [' + (p.sku || 'ID ' + p.id) + ']');
     const row = node('div','','order-row');
+    const picture = image(p,'order-photo');
+    const summary = node('div','','order-item-summary');
     const controls = node('div','','order-controls');
     const minus = button('−',() => change(id,qty-1));
     const plus = button('+',() => change(id,qty+1));
     minus.setAttribute('aria-label','Quitar una unidad de '+p.nombre);
     plus.setAttribute('aria-label','Añadir una unidad de '+p.nombre);
-    controls.append(minus,node('span',String(qty)),plus,button('Quitar',() => change(id,0)));
-    row.append(node('strong',p.nombre), controls);
+    const remove = button('Quitar',() => change(id,0));
+    for (const [action,control] of [['minus',minus],['plus',plus],['remove',remove]]) control.dataset.orderControl=id+':'+action;
+    controls.append(minus,node('span',String(qty)),plus,remove);
+    summary.append(node('strong',p.nombre),node('p',p.cents===null?'Consultar precio':money(p.cents*qty),'order-line-total'),controls);
+    row.append(picture,summary);
     return row;
   });
-  $('order-items').replaceChildren(...(rows.length ? rows : [node('p','Tu lista está vacía.')]));
+  if (updateItems) {
+    const empty = node('div','','order-empty');
+    empty.append(node('h3','Tu lista está vacía'),node('p','Añade los productos que quieres consultar en tu pedido.'));
+    empty.append(view === 'order' ? anchor(new URL('productos/',here),'Ver productos','primary') :
+      button('Seguir viendo productos',()=> $('order').close(),'primary'));
+    $('order-items').replaceChildren(...(rows.length ? rows : [empty]));
+  }
+  $('order-options').hidden = !rows.length;
   $('header-total').textContent=money(total);
   $('subtotal').textContent = rows.length ? 'Subtotal ' + money(total) + (unpriced ? ' + productos por cotizar' : '') : '';
   const delivery = $('delivery').value;
@@ -252,10 +283,21 @@ function renderOrder() {
     ...(method?['Entrega: '+method]:[])].join('\n');
   // Use the business number from Petland's public contact page. Opening the link does not send a message.
   $('send').href = 'https://wa.me/51998305933?text=' + encodeURIComponent(text);
+  const needsDistrict = delivery === 'delivery' && !district;
   $('send').hidden = !entries.length;
+  $('send').setAttribute('aria-disabled',String(needsDistrict));
+  if (needsDistrict) $('send').removeAttribute('href');
+  $('delivery-note').textContent = needsDistrict ? 'Escribe tu distrito para continuar. Se incluirá en el mensaje.' :
+    'Los datos se guardan en este navegador. Petland confirma stock, envío y total por WhatsApp.';
 }
 async function start() {
-  const openOrder=()=>{renderOrder();$('order').showModal();};
+  const openOrder=()=>{
+    hideFeedback();
+    renderOrder();
+    if (!$('order').open) $('order').showModal();
+  };
+  $('feedback-open').addEventListener('click',openOrder);
+  $('feedback-close').addEventListener('click',hideFeedback);
   $('open-order').addEventListener('click',openOrder);
   document.querySelector('[data-open-order]').addEventListener('click',openOrder);
   document.querySelector('[data-open-menu]').addEventListener('click',()=>{
@@ -265,11 +307,31 @@ async function start() {
   });
   const categories=document.querySelector('.category-nav');
   if(categories && matchMedia('(min-width:801px)').matches) categories.open=true;
-  $('delivery').addEventListener('change',renderOrder);
-  $('district').addEventListener('input',renderOrder);
+  try {
+    const saved = JSON.parse(localStorage.getItem('petlam-delivery') || '{}');
+    if ([...$('delivery').options].some(option=>option.value===saved.method)) $('delivery').value=saved.method;
+    if (typeof saved.district === 'string') $('district').value=saved.district.slice(0,80);
+  } catch { /* Keep the default fields when storage is unavailable. */ }
+  const updateDelivery=()=>{
+    try {
+      localStorage.setItem('petlam-delivery',JSON.stringify({method:$('delivery').value,district:$('district').value}));
+    } catch { /* The fields still work in this session. */ }
+    renderOrder(false);
+  };
+  $('delivery').addEventListener('change',updateDelivery);
+  $('district').addEventListener('input',updateDelivery);
   const toggle=document.querySelector('.dropdown button');
   toggle.addEventListener('click',()=>{
     toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded')!=='true'));
+  });
+  document.addEventListener('keydown',event=>{
+    if(event.key==='Escape' && toggle.getAttribute('aria-expanded')==='true') {
+      toggle.setAttribute('aria-expanded','false');
+      toggle.focus();
+    }
+  });
+  document.addEventListener('click',event=>{
+    if(!event.target.closest('.dropdown')) toggle.setAttribute('aria-expanded','false');
   });
   for (const control of document.querySelectorAll('[data-slide]')) {
     control.addEventListener('click',()=>{
@@ -313,6 +375,7 @@ async function start() {
     }
     render();
     renderOrder();
+    if(view==='order') openOrder();
   } catch (error) {
     const target=$('status') || $('product-detail');
     if (target) {
