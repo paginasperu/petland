@@ -6,7 +6,13 @@ const decodeMoney = value => {
   const cleaned = value.trim().replace(',', '.');
   return /^\d+(\.\d{1,2})?$/.test(cleaned) ? Math.round(Number(cleaned) * 100) : null;
 };
-let limit = 24;
+const here = new URL('./', import.meta.url);
+const queryParams = new URLSearchParams(location.search);
+const view = document.body.dataset.view;
+const selected = document.body.dataset.selected;
+const pageSize = 50;
+let page = Math.max(1, Number.parseInt(queryParams.get('pagina') ?? location.pathname.match(/\/page\/(\d+)\/?$/)?.[1],10)||1);
+const productUrl = product => new URL(product.route ? 'producto/'+product.route+'/' : 'producto/?id='+encodeURIComponent(product.id),here);
 let basket = {};
 try {
   const stored = JSON.parse(localStorage.getItem('petlam-list') ?? '{}');
@@ -58,7 +64,7 @@ function image(product, className = 'photo') {
   const element = node('div', '', className);
   if (!product.foto) return element;
   try {
-    const url = new URL(product.foto, location.href);
+    const url = new URL(product.foto, here);
     if (!['http:','https:'].includes(url.protocol)) return element;
     const picture = node('img', '', className);
     picture.alt = product.nombre;
@@ -72,38 +78,139 @@ function price(product) {
   if (product.regular > product.cents && product.cents !== null) element.append(node('del',money(product.regular)));
   return element;
 }
-function add(product) {
-  change(product.id, Number(basket[product.id] ?? 0) + 1);
-  $('status').textContent = product.nombre + ' se añadió a tu lista.';
+function add(product, qty=1) {
+  change(product.id, Number(basket[product.id] ?? 0) + qty);
+  if ($('status')) $('status').textContent = product.nombre + ' se añadió a tu lista.';
 }
-function details(product) {
-  $('detail-title').textContent = product.nombre;
-  const addButton = button('Añadir a mi lista', () => { add(product); $('details').close(); }, 'primary');
-  addButton.disabled = product.disponibilidad === 'Agotado';
-  $('detail-body').replaceChildren(image(product, 'photo detail-photo'), price(product),
-    node('p',product.disponibilidad,'meta'),node('p',product.descripcion,'description'),addButton);
-  $('details').showModal();
+function anchor(url,text,className) {
+  const link=node('a',text,className);
+  link.href=url;
+  return link;
+}
+function purchase(product) {
+  if (product.disponibilidad === 'Agotado') return anchor(productUrl(product),'Leer más','primary purchase');
+  const controls=node('div','','purchase');
+  let quantity=1;
+  const amount=node('span','1','quantity');
+  const select=node('div','','quantity-controls');
+  const step = delta => {
+    quantity = Math.max(1,Math.min(99,quantity+delta));
+    amount.textContent=quantity;
+  };
+  const less=button('−',()=>step(-1),'step');
+  const plus=button('+',()=>step(1),'step');
+  less.setAttribute('aria-label','Reducir cantidad');
+  plus.setAttribute('aria-label','Aumentar cantidad');
+  select.append(less,amount,plus);
+  controls.append(select,button('Añadir a la lista',()=>add(product,quantity),'primary'));
+  return controls;
+}
+function card(product) {
+  const element=node('article','','card');
+  const link=anchor(productUrl(product),'','photo-link');
+  link.setAttribute('aria-label',product.nombre);
+  link.append(image(product));
+  if (product.cents!==null && product.regular>product.cents) {
+    link.append(node('span','−'+Math.round((1-product.cents/product.regular)*100)+'%','sale'));
+  } else if (product.disponibilidad==='Agotado') link.append(node('span','Sin stock','sold-out'));
+  const title=node('h3');
+  title.append(anchor(productUrl(product),product.nombre));
+  element.append(link,title,node('p',product.categorias.replaceAll(' | ', ', '),'meta'));
+  if (product.marcas) element.append(node('p',product.marcas,'meta'));
+  element.append(price(product),purchase(product));
+  return element;
+}
+function productDetail(product) {
+  const target=$('product-detail');
+  if (!product) {
+    target.replaceChildren(node('h1','Producto no encontrado'),anchor(new URL('productos/',here),'Volver a productos'));
+    return;
+  }
+  document.title=product.nombre+' – Petland';
+  const panel=node('div','','product-panel');
+  const path=node('p','','breadcrumb');
+  path.append(anchor(here,'Inicio'),document.createTextNode(' / '),anchor(new URL('productos/',here),'Productos'),document.createTextNode(' / '+product.nombre));
+  panel.append(path,node('h1',product.nombre),price(product),node('p',product.descripcion,'description'),
+    node('p',product.disponibilidad,'stock'),purchase(product),node('hr'),node('p','SKU: '+(product.sku || product.id),'meta'),
+    node('p','Categorías: '+product.categorias.replaceAll(' | ', ', '),'meta'));
+  const gallery=node('div','','detail-gallery');
+  const main=image(product,'photo detail-photo');
+  const photos=[product.foto,...product.photos].filter(Boolean);
+  if (main.tagName==='IMG') {
+    const enlarge=node('a','','detail-large');
+    enlarge.href=main.src;
+    enlarge.target='_blank';
+    enlarge.rel='noopener';
+    enlarge.setAttribute('aria-label','Ampliar foto');
+    enlarge.append(main);
+    gallery.append(enlarge);
+    if (photos.length > 1) {
+      const thumbs=node('div','','thumbnails');
+      let index=0;
+      const buttons=[];
+      const show=next=>{
+        index=(next+photos.length)%photos.length;
+        main.src=new URL(photos[index],here);
+        enlarge.href=main.src;
+        buttons.forEach((control,i)=>control.setAttribute('aria-pressed',String(i===index)));
+      };
+      photos.forEach((foto,i)=>{
+        const thumb=button('',()=>show(i),'thumb');
+        thumb.setAttribute('aria-label','Mostrar foto '+(i+1));
+        thumb.append(image({...product,foto}));
+        buttons.push(thumb);
+        thumbs.append(thumb);
+      });
+      gallery.append(thumbs);
+      const previous=button('‹',()=>show(index-1),'gallery-prev');
+      const next=button('›',()=>show(index+1),'gallery-next');
+      previous.setAttribute('aria-label','Foto anterior');
+      next.setAttribute('aria-label','Foto siguiente');
+      gallery.append(previous,next);
+      show(0);
+    }
+  } else gallery.append(main);
+  target.replaceChildren(gallery,panel);
 }
 function render() {
+  if (view === 'home') {
+    const featured=$('products').dataset.featured.split(',');
+    const byRoute=new Map([...products.values()].map(p=>[p.route,p]));
+    $('products').replaceChildren(...featured.map(slug=>byRoute.get(slug)).filter(Boolean).map(card));
+    return;
+  }
+  if (view === 'product') {
+    productDetail([...products.values()].find(p=>selected?p.route===selected:p.id===queryParams.get('id')));
+    return;
+  }
+  if (view !== 'catalog') return;
   const query = normalize($('search').value.trim()).split(/\s+/).filter(Boolean);
+  const cap=$('max-price').value ? Number($('max-price').value)*100 : Infinity;
   const list = [...products.values()].filter(p => query.every(term => p.search.includes(term)) &&
-    (!$('category').value || p.categories.includes($('category').value)) &&
+    (!selected || p.categorySlugs.includes(selected) || p.categories.includes(selected)) &&
+    (cap===Infinity || p.cents!==null&&p.cents<=cap) &&
     (!$('brand').value || p.brands.includes($('brand').value)));
   const order = $('sort').value;
-  if (order) list.sort((a,b) => a.cents === null ? (b.cents === null ? 0 : 1) : b.cents === null ? -1 : (a.cents-b.cents)*(order==='low'?1:-1));
+  list.sort(order ? (a,b) => a.cents === null ? (b.cents === null ? 0 : 1) : b.cents === null ? -1 : (a.cents-b.cents)*(order==='low'?1:-1) : (a,b)=>a.order-b.order);
   $('status').textContent = list.length ? list.length + ' productos' : 'No encontramos productos con estos filtros.';
-  $('products').replaceChildren(...list.slice(0,limit).map(product => {
-    const card = node('article','','card');
-    const actions = node('div','','actions');
-    const addButton = button('Añadir', () => add(product), 'primary');
-    addButton.disabled = product.disponibilidad === 'Agotado';
-    addButton.setAttribute('aria-label','Añadir ' + product.nombre);
-    actions.append(button('Ver ficha',() => details(product)),addButton);
-    card.append(image(product),node('p',product.marcas || product.categories[0],'meta'),
-      node('h3',product.nombre),price(product),node('p',product.disponibilidad,'meta'),actions);
-    return card;
-  }));
-  $('more').hidden = list.length <= limit;
+  const pages=Math.ceil(list.length/pageSize);
+  page=Math.max(1,Math.min(page,pages));
+  $('products').replaceChildren(...list.slice((page-1)*pageSize,page*pageSize).map(card));
+  const buttons=[];
+  for(let i=1;i<=pages;i++){
+    const item=button(String(i),()=>{
+      page=i;
+      const url=new URL(location.href);
+      if (page>1) url.searchParams.set('pagina',page);
+      else url.searchParams.delete('pagina');
+      history.replaceState(null,'',url);
+      render();
+      document.querySelector('.catalog').scrollIntoView();
+    });
+    if(i===page)item.setAttribute('aria-current','page');
+    buttons.push(item);
+  }
+  $('pagination').replaceChildren(...buttons);
 }
 function change(id, qty) {
   if (!products.has(id)) return;
@@ -134,6 +241,7 @@ function renderOrder() {
     return row;
   });
   $('order-items').replaceChildren(...(rows.length ? rows : [node('p','Tu lista está vacía.')]));
+  $('header-total').textContent=money(total);
   $('subtotal').textContent = rows.length ? 'Subtotal ' + money(total) + (unpriced ? ' + productos por cotizar' : '') : '';
   const delivery = $('delivery').value;
   $('district-label').hidden = delivery !== 'delivery';
@@ -147,32 +255,70 @@ function renderOrder() {
   $('send').hidden = !entries.length;
 }
 async function start() {
-  $('open-order').addEventListener('click',() => { renderOrder(); $('order').showModal(); });
+  const openOrder=()=>{renderOrder();$('order').showModal();};
+  $('open-order').addEventListener('click',openOrder);
+  document.querySelector('[data-open-order]').addEventListener('click',openOrder);
+  document.querySelector('[data-open-menu]').addEventListener('click',()=>{
+    const mobile=document.querySelector('.menu-mobile');
+    mobile.open=!mobile.open;
+    if(mobile.open) mobile.scrollIntoView({block:'start'});
+  });
+  const categories=document.querySelector('.category-nav');
+  if(categories && matchMedia('(min-width:801px)').matches) categories.open=true;
   $('delivery').addEventListener('change',renderOrder);
   $('district').addEventListener('input',renderOrder);
+  const toggle=document.querySelector('.dropdown button');
+  toggle.addEventListener('click',()=>{
+    toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded')!=='true'));
+  });
+  for (const control of document.querySelectorAll('[data-slide]')) {
+    control.addEventListener('click',()=>{
+      const slider=$('services-slider');
+      const item=slider.children[Number(control.dataset.slide)];
+      slider.scrollTo({left:item.offsetLeft-slider.offsetLeft,behavior:'smooth'});
+    });
+  }
   try {
-    const response = await fetch('./productos.csv',{cache:'no-cache'});
-    if (!response.ok) throw Error('No se pudo cargar productos.csv.');
-    const rows = parseCsv(await response.text());
+    const [response,routeResponse] = await Promise.all([fetch(new URL('productos.csv',here),{cache:'no-cache'}),fetch(new URL('rutas.json',here))]);
+    if (!response.ok || !routeResponse.ok) throw Error('No se pudo cargar el catálogo.');
+    const [csv,routes]=await Promise.all([response.text(),routeResponse.json()]);
+    const rows = parseCsv(csv);
     const split = value => value.split('|').map(x => x.trim()).filter(Boolean);
     const staged = new Map();
     for (const row of rows) {
       if (!/^\d+$/.test(row.id) || !row.nombre.trim() || staged.has(row.id)) throw Error('Hay un ID duplicado o un producto sin identificar.');
-      const categories = split(row.categorias), brands = split(row.marcas);
+      const categories=split(row.categorias),brands=split(row.marcas);
+      const slug = row.url_original?.split('/').filter(Boolean).at(-1);
+      const metadata=slug && Object.hasOwn(routes,slug) ? routes[slug] : null;
       staged.set(row.id,{...row,categories,brands,cents:decodeMoney(row.precio),regular:decodeMoney(row.precio_regular),
+        photos:metadata?.photos ?? [], route:metadata?slug:'',categorySlugs:metadata?.categories ?? [],order:metadata?.order ?? Infinity,
         search:normalize([row.nombre,row.sku,row.id,...categories,...brands].join(' '))});
     }
     for (const [id,p] of staged) products.set(id,p);
-    for (const [id,key] of [['category','categories'],['brand','brands']]) {
-      const values = [...new Set([...products.values()].flatMap(product => product[key]))].sort((a,b)=>a.localeCompare(b,'es'));
-      for (const value of values) $(id).append(new Option(value,value));
+    for (const el of document.querySelectorAll('[data-category-count]')) {
+      el.textContent=[...products.values()].filter(p=>p.categorySlugs.includes(el.dataset.categoryCount)).length+' productos';
     }
-    for (const id of ['category','brand','sort','search']) $(id).addEventListener(id==='search'?'input':'change',() => { limit=24; render(); });
-    $('more').addEventListener('click',() => { limit+=24; render(); });
+    if (view === 'catalog') {
+      $('search').value=queryParams.get('q') ?? '';
+      const brands=[...new Set([...products.values()].flatMap(product=>product.brands))].sort((a,b)=>a.localeCompare(b,'es'));
+      for (const brand of brands) $('brand').append(new Option(brand,brand));
+      for (const id of ['sort','brand','max-price','search']) $(id).addEventListener('change',()=>{
+        page=1;
+        const url=new URL(location.href);
+        url.searchParams.delete('pagina');
+        history.replaceState(null,'',url);
+        render();
+      });
+      if ($('search').value) $('status').classList.remove('sr');
+    }
     render();
     renderOrder();
   } catch (error) {
-    $('status').textContent = 'No se pudo mostrar el catálogo. ' + error.message;
+    const target=$('status') || $('product-detail');
+    if (target) {
+      target.classList.remove('sr');
+      target.textContent='No se pudo mostrar el catálogo. '+error.message;
+    }
   }
 }
-if (typeof document !== 'undefined') start();
+start();
